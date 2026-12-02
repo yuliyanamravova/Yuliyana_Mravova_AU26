@@ -1,0 +1,151 @@
+1.Existing users/roles
+
+1.1.Query - users
+SELECT 
+	usename,
+	usecreatedb,
+	usesuper,
+	usebypassrls
+FROM pg_catalog.pg_user;
+
+1.2.Output - users
+|usename |usecreatedb|usesuper|usebypassrls|
+|--------|-----------|--------|------------|
+|postgres|true       |true    |true        |
+
+1.3.Query - roles
+SELECT 
+	rolname,
+	rolsuper,
+	rolinherit,
+	rolcreaterole,
+	rolcreatedb,
+	rolcanlogin,
+	rolreplication,
+	rolconnlimit
+FROM pg_catalog.pg_roles;
+
+1.4.Output - roles
+rolname                    |rolsuper|rolinherit|rolcreaterole|rolcreatedb|rolcanlogin|rolreplication|rolconnlimit|
+---------------------------+--------+----------+-------------+-----------+-----------+--------------+------------+
+pg_database_owner          |false   |true      |false        |false      |false      |false         |          -1|
+pg_read_all_data           |false   |true      |false        |false      |false      |false         |          -1|
+pg_write_all_data          |false   |true      |false        |false      |false      |false         |          -1|
+pg_monitor                 |false   |true      |false        |false      |false      |false         |          -1|
+pg_read_all_settings       |false   |true      |false        |false      |false      |false         |          -1|
+pg_read_all_stats          |false   |true      |false        |false      |false      |false         |          -1|
+pg_stat_scan_tables        |false   |true      |false        |false      |false      |false         |          -1|
+pg_read_server_files       |false   |true      |false        |false      |false      |false         |          -1|
+pg_write_server_files      |false   |true      |false        |false      |false      |false         |          -1|
+pg_execute_server_program  |false   |true      |false        |false      |false      |false         |          -1|
+pg_signal_backend          |false   |true      |false        |false      |false      |false         |          -1|
+pg_checkpoint              |false   |true      |false        |false      |false      |false         |          -1|
+pg_use_reserved_connections|false   |true      |false        |false      |false      |false         |          -1|
+pg_create_subscription     |false   |true      |false        |false      |false      |false         |          -1|
+postgres                   |true    |true      |true         |true       |true       |true          |          -1|
+
+
+1.5.Explanation
+-the only active login account in the database is postgres and it holds full administrative privileges
+-all other existing roles are built-in PostgreSQL system roles with attribute 'rolcanlogin = false', which means they cannot be used directly to establish client relations unless granted to a login user
+
+
+2.Table-level privileges
+
+2.1.Query
+SELECT 
+	grantee,
+	table_name,
+	privilege_type,
+	is_grantable
+FROM information_schema.table_privileges tp 
+WHERE tp.table_schema = 'public'
+LIMIT 10;
+
+2.2.Output
+grantee |table_name|privilege_type|is_grantable|
+--------+----------+--------------+------------+
+postgres|film_actor|INSERT        |YES         |
+postgres|film_actor|SELECT        |YES         |
+postgres|film_actor|UPDATE        |YES         |
+postgres|film_actor|DELETE        |YES         |
+postgres|film_actor|TRUNCATE      |YES         |
+postgres|film_actor|REFERENCES    |YES         |
+postgres|film_actor|TRIGGER       |YES         |
+postgres|address   |INSERT        |YES         |
+postgres|address   |SELECT        |YES         |
+postgres|address   |UPDATE        |YES         |
+
+2.3.Explanation
+-all table-level privileges across all tables in the public schema are exclusively granted to the DB owner(postgres) with is_grantable = 'YES'
+-no privileges have been assigned to non-superuser accounts or custom application roles
+
+
+3.Any existing row-level security policies
+
+3.1.Query
+SELECT *
+FROM pg_catalog.pg_policies pp; 
+
+3.2.Output - returns 0 rows
+
+3.3.Explanation
+-the query returns 0 rows, confirming that no Row-Level Security policies are currently defined on any table
+-row-level access control on table level is not defined, meaning if we give access to a table, all rows from it can be read/updated/deleted/...
+
+4.Database-level settings like connection limits or authentication methods 
+
+4.1.Query
+SELECT 
+	datname, 
+	datconnlimit, 
+	datallowconn, 
+	datacl
+FROM pg_catalog.pg_database
+WHERE datname = 'dvdrental';
+
+4.2.Output
+datname  |datconnlimit|datallowconn|datacl|
+---------+------------+------------+------+
+dvdrental|          -1|true        |NULL  |
+
+4.3.Query
+SELECT 
+	name, 
+	setting, 
+	category, 
+	short_desc, 
+	context
+FROM pg_catalog.pg_settings
+WHERE name IN ('password_encryption', 'max_connections', 'authentication_timeout', 'ssl');
+
+4.4.Output
+name                  |sett|category                                          |short_desc                                                      |context   |
+----------------------+----+--------------------------------------------------+----------------------------------------------------------------+----------+
+authentication_timeout|60  |Connections and Authentication/Authentication     |Sets the maximum allowed time to complete client authentication |sighup    | max_connections       |100 |Connections and Authentication/Connection Settings|Sets the maximum number of concurrent connections.              |postmaster|
+password_encryption   |scra|Connections and Authentication/Authentication     |Chooses the algorithm for encrypting passwords.                 |user      |
+ssl                   |off |Connections and Authentication/SSL                |Enables SSL connections.                                        |sighup    |
+
+
+4.5.Explanation
+- 'datallowconn = true' and 'datconnlimit = -1' - there is no database-specific cap on concurrent connections(only max_connections is applied - 100)
+- 'password_encryption' is set to 'scram-sha-256' (strong cryptographic password hashing)
+- 'ssl' is set to off, meaning client-server traffic is unencrypted (acceptable only for local localhost development)
+
+5.Sufficient or risky?
+- Overall: Sufficient only for local development, risky for a production environment
+
+
+-Vulnerabilities:
+	- the database is operating exclusively through the postgres superuser account which exposes the entire database to accidental data loss
+	- the absence of row-level security, tables like payment store personal information and financial transactions, which should be protected by the row-level security from most of the roles in a production environment
+	-Without per-role or per-database connection caps, a misconfigured client or compromised user could exhaust all available server connections
+
+
+-Improvements:
+	- Implement Role-Based Access Control by creating dedicated non-superuser roles and grant them only the minimum required table privileges.
+	- Enable RLS and create restrictive policies so users can only view or modify records matching their identity.
+	- Set explicit connection limits on the database and roles
+
+
+
