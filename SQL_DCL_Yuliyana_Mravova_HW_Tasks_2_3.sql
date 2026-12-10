@@ -2,21 +2,21 @@
 --Ensuring rerunnability with this block of code:
 DO $$
 BEGIN
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'rentaluser') THEN
+    IF EXISTS (SELECT 1 FROM pg_catalog.pg_user WHERE usename = 'rentaluser') THEN
         REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM rentaluser;
         REVOKE ALL PRIVILEGES ON DATABASE dvdrental FROM rentaluser;
-        DROP ROLE rentaluser;
+        DROP USER rentaluser;
     END IF;
 
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'rental') THEN
+    IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'rental') THEN
         REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM rental;
-        DROP ROLE rental;
+        DROP GROUP rental;
     END IF;
 
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'client_patricia_johnson') THEN
+    IF EXISTS (SELECT 1 FROM pg_catalog.pg_user WHERE usename = 'client_patricia_johnson') THEN
         REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM client_patricia_johnson;
         REVOKE ALL PRIVILEGES ON DATABASE dvdrental FROM client_patricia_johnson;
-        DROP ROLE client_patricia_johnson;
+        DROP USER client_patricia_johnson;
     END IF;
 END $$;
 
@@ -45,8 +45,9 @@ SELECT * FROM public.customer; --it works properly
 
 /*3.Create a new user group called "rental" and add "rentaluser" to the group. */
 RESET ROLE;
-CREATE ROLE rental;
+CREATE GROUP rental;
 GRANT rental TO rentaluser;
+
 
 /*4.Grant the "rental" group INSERT and UPDATE permissions for the "rental" table. 
 Insert a new row and update one existing row in the "rental" table under that role. */
