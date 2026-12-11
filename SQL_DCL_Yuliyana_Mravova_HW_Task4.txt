@@ -1,0 +1,33 @@
+1.How can one restrict access to certain columns of a database table?
+Collumn-level privileges - We can specify the exact allowed column names in the parentheses of the GRANT/REVOKE statements. A query that tries to read or modify ungranted columns is rejected.
+Database Views - We can create a view selecting only the columns that are non-sensitive from a base table, revoke access to the original table and grant privileges to the view.
+Task 2, Step 4: GRANT SELECT(rental_id) ON TABLE public.rental TO rental;
+We give access only to the rental_id column, not exposing customer or staff details
+In an e-commerce marketplace, sellers need to see basic buyer details from the users table (such as full_name and address) to prepare packages, while private information like email, phone_number, and password_hash must remain hidden. The database administrator grants the seller role SELECT access only to full_name and address, keeping the sensitive columns restricted to internal platform admins.
+
+
+2.What is the difference between user identification and user authentication?
+User Identification - providing information about who you are by a unique identifier(username)
+User Authentication - proving that you are who you claim to be by providing valid credentials(password) that the server verifies.
+Task 2, Step 1: CREATE USER rentaluser WITH PASSWORD 'rentalpassword';
+Entering the username - identification
+PostgreSQL checking the password against the encrypted hash stored in pg_authid - authentication
+When a buyer logs into their account to check their order history, entering their username or email address is identification, while entering their password (and confirming a verification code) is authentication.
+
+3.What are the recommended authentication protocols for PostgreSQL?
+SCRAM-SHA-256 - a strong password-based method which provides strong protection and prevents replay attacks
+cert - checks digital certificates over an encrypted SSL connection instead of using passwords
+SSPI - a Microsoft Windows authentication method, repeated entering of credentials is not needed.
+SELECT name, setting FROM pg_catalog.pg_settings WHERE name = 'password_encryption';
+To protect buyer payment records and seller accounts in our e-commerce marketplace, the database server enforces scram-sha-256 for all backend web services and requires cert (SSL client certificates) for database administrators connecting remotely, ensuring no credentials are exposed over the internet.
+
+4.What is proxy authentication in PostgreSQL and what is it for? Why does it make the previously discussed role-based access control easier to implement?
+Proxy authentication in PostgreSQL is a pattern in which a middle application connects to PostgreSQL using a single account and switches the active permissions to a specific DB role for the duration of the request.
+It makes the role-based access control and the row-level security policies easier to implement because we define them once and when the user logs in, the database switches to that user's database role and applies the restrictions and accesses the role has to the logged user.
+
+SET ROLE client_patricia_johnson;
+SELECT * FROM public.rental;
+SELECT * FROM public.payment;
+RESET ROLE;
+
+When 50,000 buyers and sellers browse our e-commerce marketplace at the same time, the platform cannot open 50,000 separate database connections without hitting PostgreSQL's connection limit (max_connections = 100 in our Task 1). Instead, the backend API uses a shared connection pool and runs SET ROLE buyer_<id> or SET ROLE seller_<id> for each request, allowing PostgreSQL's RBAC and RLS policies to automatically ensure buyers only see their own orders and sellers only see their own products.
