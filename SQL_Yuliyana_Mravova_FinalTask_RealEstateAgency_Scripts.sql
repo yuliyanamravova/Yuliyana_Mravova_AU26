@@ -153,6 +153,22 @@ ALTER TABLE agency.financial_records
 	ALTER COLUMN category SET NOT NULL;
 
 
+CREATE UNIQUE INDEX IF NOT EXISTS uq_property_types_name_ci
+    ON agency.property_types (LOWER(name));
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_neighborhoods_city_name_ci
+    ON agency.neighborhoods (LOWER(city), LOWER(name));
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_clients_email_ci
+    ON agency.clients (LOWER(email));
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_employees_email_ci
+    ON agency.employees (LOWER(email));
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_properties_neighborhood_street_ci
+    ON agency.properties (neighborhood_id, LOWER(street_address));
+
+
 --4. Populate the tables with the sample data generated, 
 --ensuring each table has at least 6+ rows (for a total of 36+ rows in all the tables) 
 --for the last 3 months.
@@ -166,25 +182,37 @@ These DML scripts should be designed to successfully adhere to all previously de
 
 
 INSERT INTO agency.property_types (name, description)
-VALUES 
-	('Apartment', 'Residential unit within a multi-family building'),
-	('House', 'Detached or semi-detached single-family residential building'),
-	('Penthouse', 'Top-floor luxury residential apartment with terrace'),
-	('Office', 'Workspace suited for corporate or agency purposes'),
-	('Retail Space', 'Ground-floor premises for shops/showrooms'),
-	('Land Plot', 'Regulated or agricultural land parcel for development')
-ON CONFLICT (name) DO NOTHING;
+SELECT v.name, v.description
+FROM (VALUES
+    ('Apartment', 'Residential unit within a multi-family building'),
+    ('House', 'Detached or semi-detached single-family residential building'),
+    ('Penthouse', 'Top-floor luxury residential apartment with terrace'),
+    ('Office', 'Workspace suited for corporate or agency purposes'),
+    ('Retail Space', 'Ground-floor premises for shops/showrooms'),
+    ('Land Plot', 'Regulated or agricultural land parcel for development')
+) AS v(name, description)
+WHERE NOT EXISTS (
+    SELECT 1 FROM agency.property_types pt
+    WHERE LOWER(pt.name) = LOWER(v.name)
+);
 
 
 INSERT INTO agency.neighborhoods (city, name, average_price_sqm, demand_index)
-VALUES 
-	('Sofia', 'Lozenets', 2650.00, 9.20),
+SELECT v.city, v.name, v.average_price_sqm, v.demand_index
+FROM (VALUES
+    ('Sofia', 'Lozenets', 2650.00, 9.20),
     ('Sofia', 'Iztok', 2500.00, 8.90),
     ('Sofia', 'Vitosha', 1950.00, 8.10),
     ('Sofia', 'Center', 2800.00, 9.50),
     ('Plovdiv', 'Kapana', 1850.00, 8.70),
     ('Varna', 'Sea Garden', 2300.00, 9.00)
-ON CONFLICT (city, name) DO NOTHING;
+) AS v(city, name, average_price_sqm, demand_index)
+WHERE NOT EXISTS (
+    SELECT 1 FROM agency.neighborhoods n
+    WHERE LOWER(n.city) = LOWER(v.city)
+      AND LOWER(n.name) = LOWER(v.name)
+);
+
 
 INSERT INTO agency.clients (first_name, last_name, email, phone_num, national_id, created_at)
 VALUES 
@@ -256,7 +284,7 @@ FROM (
 INNER JOIN agency.neighborhoods n ON n.city = prop.city AND n."name" = prop.neighborhood_name 
 INNER JOIN agency.property_types pt ON pt."name" = prop.type_name 
 INNER JOIN agency.employees e ON e.email = prop.agent_email 
-ON CONFLICT (neighborhood_id, street_address ) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 
 INSERT INTO agency.property_owners (property_id, client_id, start_date, ownership_percentage)
@@ -421,6 +449,19 @@ BEGIN
 END;
 $$;
 
+-- POSITIVE: valid price update
+SELECT agency.update_property_field(
+    (SELECT p.id FROM agency.properties p
+     JOIN agency.neighborhoods n ON p.neighborhood_id = n.id
+     WHERE LOWER(n.city) = 'sofia' AND LOWER(n.name) = 'iztok'
+       AND LOWER(p.street_address) = LOWER('28 Frederic Joliot-Curie St, Apt 11')),
+    'current_price',
+    '269000.00'
+);
+
+-- NEGATIVE: protected/generated column (Expected: Invalid or non-updatable column)
+-- SELECT agency.update_property_field(1, 'price_per_sqm', '5000.00');
+
 
 --5.2 Create a function that adds a new transaction to your transaction table. 
 /*You can define the input arguments and output format. 
@@ -451,23 +492,24 @@ DECLARE
 BEGIN
 	SELECT id INTO n_client_id
 	FROM agency.clients c
-	WHERE c.email = client_email;
+	WHERE LOWER(c.email) = LOWER(client_email);
 	
 	IF n_client_id IS NULL THEN
-		RAISE EXCEPTION 'Client with email % not found', n_client_email;
+		RAISE EXCEPTION 'Client with email % not found', client_email;
 	END IF;
 	
 	SELECT id INTO n_employee_id
 	FROM agency.employees e
-	WHERE e.email = employee_email;
+	WHERE LOWER(e.email) = LOWER(employee_email);
 	
 	IF n_employee_id IS NULL THEN
-		RAISE EXCEPTION 'Employee with email % not found', n_employee_email;
+		RAISE EXCEPTION 'Employee with email % not found', employee_email;
 	END IF;
 	
 	SELECT id INTO n_neighborhood_id
 	FROM agency.neighborhoods n
-	WHERE n.city = property_city AND n."name" = property_neighborhood;
+	WHERE LOWER(n.city) = LOWER(property_city)
+	  AND LOWER(n."name") = LOWER(property_neighborhood);
 	
 	IF n_neighborhood_id IS NULL THEN
 		RAISE EXCEPTION 'Neighborhood % in city % not found', property_neighborhood, property_city;
@@ -475,8 +517,8 @@ BEGIN
 	
 	SELECT p.id INTO n_property_id
 	FROM agency.properties p
-	INNER JOIN agency.neighborhoods n ON p.neighborhood_id = n.id
-	WHERE n_neighborhood_id = p.neighborhood_id AND p.street_address = property_street;
+	WHERE p.neighborhood_id = n_neighborhood_id
+	  AND LOWER(p.street_address) = LOWER(property_street);
 	
 	IF n_property_id IS NULL THEN
 		RAISE EXCEPTION 'Property with address % in city % not found', property_street, property_city;
@@ -485,14 +527,15 @@ BEGIN
 	IF EXISTS (
 		SELECT 1
 		FROM agency.transactions t
-		WHERE t.client_id = client_id
-			AND t.employee_id = employee_id
-			AND t.property_id = property_id
+		WHERE t.client_id = n_client_id
+			AND t.employee_id = n_employee_id
+			AND t.property_id = n_property_id
 			AND t.transaction_date = trans_date
 	) THEN
-		RAISE NOTICE 'Transaction already exists for property %, client % and employee %', property_id, n_client_id, employee_id;
+		RAISE NOTICE 'Transaction already exists for property %, client % and employee %', n_property_id, n_client_id, n_employee_id;
 		RETURN;
 	END IF;
+
 	
 	INSERT INTO agency.transactions (
 	    client_id, employee_id, property_id, transaction_type,
@@ -508,6 +551,19 @@ BEGIN
 	
 END;
 $$;
+
+-- POSITIVE: valid SALE transaction
+SELECT agency.new_transaction(
+    'simona.todorova@mail.bg', 's.dimitrov@realestate.bg',
+    'Sofia', 'Iztok', '28 Frederic Joliot-Curie St, Apt 11',
+    'SALE', DATE '2026-12-04', 270000.00, NULL, 8100.00
+);
+
+-- NEGATIVE: non-existent client (Expected: Client with email ... not found)
+-- SELECT agency.new_transaction('wrong@mail.bg', 's.dimitrov@realestate.bg', 'Sofia', 'Iztok', '28 Frederic Joliot-Curie St, Apt 11', 'SALE', DATE '2026-12-04', 270000.00, NULL, 8100.00);
+
+-- NEGATIVE: lease_end_date before transaction_date (Expected: violates chk_transactions_lease_dates)
+-- SELECT agency.new_transaction('simona.todorova@mail.bg', 's.dimitrov@realestate.bg', 'Sofia', 'Iztok', '28 Frederic Joliot-Curie St, Apt 11', 'RENT', DATE '2026-12-10', 1400.00, DATE '2026-12-01', 700.00);
 
 -- 6. Create a view that presents analytics for the most recently added quarter in your database. 
 --Ensure that the result excludes irrelevant fields such as surrogate keys and duplicate entries.
@@ -559,7 +615,7 @@ Please ensure that you adhere to best practices for database security when defin
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'manager_readonly') THEN
-        CREATE ROLE agency_manager_readonly
+        CREATE ROLE manager_readonly
             NOLOGIN
             NOSUPERUSER
             NOCREATEDB
@@ -597,7 +653,6 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA agency
     GRANT SELECT ON TABLES TO manager_readonly;
 
 ALTER ROLE n_ivanov SET search_path TO agency, public;
-
 
 
 
