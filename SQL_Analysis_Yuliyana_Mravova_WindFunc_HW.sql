@@ -26,9 +26,9 @@ Please format the columns as follows:
   	 -Formatting: TO_CHAR(..., 'FM999999990.00') and 'FM990.0000 %' produce 
      exact decimal precision and the trailing '%' sign matching the report.
 */
-
 WITH customer_channel_sales AS (
     SELECT 
+        ch.channel_id,
         ch.channel_desc,
         c.cust_id,
         c.cust_last_name,
@@ -40,6 +40,7 @@ WITH customer_channel_sales AS (
     JOIN sh.customers c 
         ON s.cust_id = c.cust_id
     GROUP BY 
+        ch.channel_id,
         ch.channel_desc,
         c.cust_id,
         c.cust_last_name,
@@ -47,15 +48,16 @@ WITH customer_channel_sales AS (
 ),
 ranked_sales AS (
     SELECT 
+        channel_id,
         channel_desc,
         cust_last_name,
         cust_first_name,
         raw_amount_sold,
-        -- Partition by channel without an ORDER BY or window frame to get channel total
-        SUM(raw_amount_sold) OVER (PARTITION BY channel_desc) AS channel_total_sales,
-        -- Rank customers within each channel in descending order of sales
+        -- Partition by unique channel_id to get accurate channel total
+        SUM(raw_amount_sold) OVER (PARTITION BY channel_id) AS channel_total_sales,
+        -- Rank customers within each unique channel_id
         RANK() OVER (
-            PARTITION BY channel_desc 
+            PARTITION BY channel_id 
             ORDER BY raw_amount_sold DESC
         ) AS sales_rank
     FROM customer_channel_sales
@@ -125,19 +127,19 @@ For this report, consider exploring the use of the crosstab function. */
 CREATE EXTENSION IF NOT EXISTS tablefunc;
 
 SELECT 
-    product_name,
-    TO_CHAR(q1, 'FM999999990.00') AS q1,
-    TO_CHAR(q2, 'FM999999990.00') AS q2,
-    TO_CHAR(q3, 'FM999999990.00') AS q3,
-    TO_CHAR(q4, 'FM999999990.00') AS q4,
+    p.prod_name AS product_name,
+    TO_CHAR(ct.q1, 'FM999999990.00') AS q1,
+    TO_CHAR(ct.q2, 'FM999999990.00') AS q2,
+    TO_CHAR(ct.q3, 'FM999999990.00') AS q3,
+    TO_CHAR(ct.q4, 'FM999999990.00') AS q4,
     TO_CHAR(
-        COALESCE(q1, 0) + COALESCE(q2, 0) + COALESCE(q3, 0) + COALESCE(q4, 0),
+        COALESCE(ct.q1, 0) + COALESCE(ct.q2, 0) + COALESCE(ct.q3, 0) + COALESCE(ct.q4, 0),
         'FM999999990.00'
     ) AS year_sum
 FROM crosstab(
     $$
     SELECT 
-        p.prod_name::text AS product_name,
+        p.prod_id,
         t.calendar_quarter_number AS quarter,
         SUM(s.amount_sold)::numeric AS total_sales
     FROM sh.sales s
@@ -153,22 +155,24 @@ FROM crosstab(
       AND co.country_region = 'Asia'
       AND t.calendar_year = 2000
     GROUP BY 
-        p.prod_name, 
+        p.prod_id, 
         t.calendar_quarter_number
     ORDER BY 
-        p.prod_name, 
+        p.prod_id, 
         t.calendar_quarter_number
     $$,
     $$ VALUES (1), (2), (3), (4) $$
 ) AS ct (
-    product_name TEXT,
+    prod_id INTEGER,
     q1 NUMERIC,
     q2 NUMERIC,
     q3 NUMERIC,
     q4 NUMERIC
 )
+JOIN sh.products p 
+    ON ct.prod_id = p.prod_id
 ORDER BY 
-    (COALESCE(q1, 0) + COALESCE(q2, 0) + COALESCE(q3, 0) + COALESCE(q4, 0)) DESC;
+    (COALESCE(ct.q1, 0) + COALESCE(ct.q2, 0) + COALESCE(ct.q3, 0) + COALESCE(ct.q4, 0)) DESC;
 
 /*
 product_name                          |q1      |q2      |q3      |q4      |year_sum |
